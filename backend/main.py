@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import settings, ensure_upload_folder
-from .database import init_db, seed_admin_if_missing
+from .database import init_db, seed_admin_if_missing, engine
 from .routers import (
     auth as auth_router,
     users as users_router,
@@ -120,6 +120,57 @@ def health():
     return {"status": "ok", "app": settings.APP_NAME, "env": settings.APP_ENV}
 
 
+@app.get("/api/health/db")
+def health_db():
+    """Diagnostic endpoint — checks if the database is reachable and tables exist."""
+    from sqlalchemy import text, inspect
+    try:
+        # Ensure DB is initialized first
+        _ensure_db_ready()
+        inspector = inspect(engine)
+        tables = inspector.get_table_names()
+        users_exist = "users" in tables
+        sessions_exist = "sessions" in tables
+        residents_exist = "residents" in tables
+        # Try a simple query
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {
+            "status": "ok",
+            "database_reachable": True,
+            "tables": tables,
+            "users_table_exists": users_exist,
+            "sessions_table_exists": sessions_exist,
+            "residents_table_exists": residents_exist,
+        }
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": "error",
+                "database_reachable": False,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "database_url_prefix": settings.DATABASE_URL[:30] + "...",
+            }
+        )
+
+
+# --- Global exception handler — returns JSON instead of plain-text 500 -----
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    import logging
+    logging.getLogger("village_setu").exception(f"Unhandled error: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"Internal server error: {str(exc)}",
+            "error_type": type(exc).__name__,
+            "path": str(request.url.path),
+        },
+    )
+
+
 # --- Startup -------------------------------------------------------------
 @app.on_event("startup")
 def _startup():
@@ -132,3 +183,21 @@ def _startup():
         # process to come up so /api/docs is accessible for debugging.
         import logging
         logging.getLogger("village_setu").exception(f"DB init failed: {e}")
+
+
+# --- Lazy DB initialization (fallback if startup didn't run) ---------------
+_db_initialized = False
+
+def _ensure_db_ready():
+    """Create tables + seed admin if not already done. Called on first API request."""
+    global _db_initialized
+    if _db_initialized:
+        return
+    try:
+        init_db()
+        seed_admin_if_missing()
+        _db_initialized = True
+    except Exception as e:
+        import logging
+        logging.getLogger("village_setu").exception(f"Lazy DB init failed: {e}")
+        raise

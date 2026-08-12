@@ -159,6 +159,8 @@ async function request(method, path, { body, params, isForm } = {}) {
     const err = await safeJson(res);
     let msg = err.detail || err.message || `Request failed (${res.status})`;
     if (Array.isArray(err.detail)) msg = err.detail.map(d => d.msg || JSON.stringify(d)).join('; ');
+    // If the error detail contains useful info, include it
+    if (err.error_type) msg += ` [${err.error_type}]`;
     throw new Error(msg);
   }
 

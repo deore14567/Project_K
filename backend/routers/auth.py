@@ -49,6 +49,13 @@ def setup_super_admin(payload: SetupSuperAdminRequest, request: Request,
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    # Lazy DB initialization — ensures tables exist even if startup event didn't run
+    from ..main import _ensure_db_ready
+    try:
+        _ensure_db_ready()
+    except Exception:
+        pass  # If this fails, the query below will fail with a proper error
+
     user = db.query(models.User).filter(models.User.email == payload.email.lower()).first()
     if not user or not auth.verify_password(payload.password, user.password_hash):
         record_audit(db, None, "login_failed", "user", payload.email,
