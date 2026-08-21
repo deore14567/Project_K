@@ -558,7 +558,11 @@
         ${input('last_name', t('last_name'))}
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        ${select('gender', t('gender'), [t('male'), t('female'), t('other')])}
+        ${select('gender', t('gender'), [
+          {value: 'Male', label: t('male')},
+          {value: 'Female', label: t('female')},
+          {value: 'Other', label: t('other')},
+        ])}
         ${input('dob', t('dob'), 'date')}
         ${input('mobile_number', t('mobile'), 'tel', false, '10-digit mobile')}
       </div>
@@ -588,12 +592,20 @@
     `;
   }
   function select(name, label, options) {
+    // Options can be strings OR {value, label} objects.
+    // Using {value, label} lets us send English values to the backend
+    // while showing translated labels to the user.
     return `
       <div>
         <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">${label}</label>
         <select name="${name}" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-800 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500 outline-none">
           <option value="">— Select —</option>
-          ${options.map(o => `<option value="${o}">${o}</option>`).join('')}
+          ${options.map(o => {
+            if (typeof o === 'string') {
+              return `<option value="${o}">${o}</option>`;
+            }
+            return `<option value="${o.value}">${o.label}</option>`;
+          }).join('')}
         </select>
       </div>
     `;
