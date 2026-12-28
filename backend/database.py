@@ -71,28 +71,70 @@ def init_db() -> None:
 
 
 def _auto_migrate(eng) -> None:
-    """Add columns that exist in the ORM but are missing in the DB.
+    """Auto-migrate the database schema.
 
-    This is a lightweight auto-migration for the 2 new columns added in
-    this release (farmer_id, gat_number). It checks the DB schema and
-    runs ALTER TABLE if the columns don't exist. Safe to run repeatedly.
+    Handles two cases:
+    1. ADD COLUMN — columns that exist in the ORM but are missing in the DB.
+    2. ALTER COLUMN TYPE — columns that are too short (e.g. VARCHAR(32) → VARCHAR(255))
+       to prevent 'value too long for type character varying(N)' errors.
+
+    Safe to run repeatedly (checks current schema before making changes).
     """
     from sqlalchemy import text, inspect
     try:
         inspector = inspect(eng)
         if not inspector.has_table("residents"):
             return  # Fresh DB — create_all already made everything
+
         existing_cols = {c["name"] for c in inspector.get_columns("residents")}
-        needed = {
-            "farmer_id": "VARCHAR(64)",
-            "gat_number": "VARCHAR(32)",
+
+        # Columns that need to be ADDED if missing
+        needed_new_columns = {
+            "farmer_id": "VARCHAR(255)",
+            "gat_number": "VARCHAR(255)",
         }
+
+        # Columns that need their TYPE widened (fixes StringDataRightTruncation)
+        # Only applies to PostgreSQL — SQLite doesn't enforce VARCHAR lengths
+        is_postgres = eng.dialect.name == "postgresql"
+        widen_columns = {
+            "resident_id": "VARCHAR(64)",
+            "gender": "VARCHAR(32)",
+            "mobile_number": "VARCHAR(32)",
+            "alternate_number": "VARCHAR(32)",
+            "pin_code": "VARCHAR(20)",
+            "ward_number": "VARCHAR(255)",
+            "pan_number": "VARCHAR(64)",
+            "voter_id": "VARCHAR(255)",
+            "ration_card_number": "VARCHAR(255)",
+            "farmer_id": "VARCHAR(255)",
+            "gat_number": "VARCHAR(255)",
+            "religion": "VARCHAR(128)",
+            "category": "VARCHAR(128)",
+            "caste": "VARCHAR(255)",
+            "family_id": "VARCHAR(64)",
+        }
+
         with eng.begin() as conn:
-            for col_name, col_type in needed.items():
+            # 1. Add missing columns
+            for col_name, col_type in needed_new_columns.items():
                 if col_name not in existing_cols:
                     conn.execute(text(
                         f'ALTER TABLE residents ADD COLUMN "{col_name}" {col_type}'
                     ))
+
+            # 2. Widen existing columns (PostgreSQL only)
+            if is_postgres:
+                for col_name, new_type in widen_columns.items():
+                    if col_name in existing_cols:
+                        try:
+                            conn.execute(text(
+                                f'ALTER TABLE residents ALTER COLUMN "{col_name}" TYPE {new_type}'
+                            ))
+                        except Exception:
+                            # Column might already be the right type, or
+                            # another constraint prevents alteration — skip
+                            pass
     except Exception as e:
         import logging
         logging.getLogger("village_setu").warning(f"Auto-migrate skipped: {e}")
